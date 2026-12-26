@@ -136,7 +136,7 @@ function* repair(check: Check, input: unknown, options: CoerceOptions): Generato
         if (skip.has(candidate.rule)) continue;
         const next = candidate.drop ? removeAt(value, path) : setAt(value, path, candidate.value);
         const after: Checked = yield check(next);
-        if (!improved(current.problems, after.problems, path)) continue;
+        if (!improved(current.problems, after.problems, path, issue.path)) continue;
         value = next;
         current = after;
         changes.push({ path, from, to: candidate.drop ? undefined : candidate.value, rule: candidate.rule });
@@ -151,9 +151,9 @@ function* repair(check: Check, input: unknown, options: CoerceOptions): Generato
   return result;
 }
 
-/** The complaint at `path` is gone, and nothing got worse outside it. */
-function improved(before: Problem[], after: Problem[], path: Path): boolean {
-  const same = (other: Path) => other.length === path.length && other.every((part, i) => part === path[i]);
+/** The complaint is gone, there is none at `path` where the fix went, and nothing got worse outside it. */
+function improved(before: Problem[], after: Problem[], path: Path, complaint: Path): boolean {
+  const same = (other: Path) => [path, complaint].some((target) => other.length === target.length && other.every((part, i) => part === target[i]));
   const inside = (other: Path) => other.length >= path.length && path.every((part, i) => part === other[i]);
   if (after.some((item) => same(item.path))) return false;
   const outside = (list: Problem[]) => list.filter((item) => !inside(item.path)).length;
@@ -166,6 +166,8 @@ function reachable(root: unknown, path: Path): Path | undefined {
   let node = root;
   for (let i = 0; i < path.length; i++) {
     if (typeof node !== "object" || node === null) return path.slice(0, i);
+    // Without this, a missing "constructor" would find the one on Object.prototype.
+    if (!Object.hasOwn(node, path[i]!)) return undefined;
     node = (node as Record<string | number, unknown>)[path[i]!];
   }
   return node === undefined ? undefined : path;
@@ -196,7 +198,9 @@ function candidates(value: unknown, issue: Problem, isProperty: boolean): Candid
   const wrap: Candidate = { rule: "wrap-array", value: [value] };
   if (typeof value === "string") return stringCandidates(value, issue, isProperty, wrap);
   if (typeof value === "number") {
-    return [{ rule: "number-to-string", value: String(value) }, ...(value === 0 || value === 1 ? [{ rule: "number-to-boolean" as const, value: value === 1 }] : []), wrap];
+    // JSON.parse has already rounded an integer this long, so its text would be a different id.
+    const exact = !Number.isInteger(value) || Number.isSafeInteger(value);
+    return [...(exact ? [{ rule: "number-to-string" as const, value: String(value) }] : []), ...(value === 0 || value === 1 ? [{ rule: "number-to-boolean" as const, value: value === 1 }] : []), wrap];
   }
   if (typeof value === "boolean") return [{ rule: "boolean-to-string", value: String(value) }, wrap];
   if (value === null) return isProperty ? [{ rule: "drop-null", value: undefined, drop: true }] : [];
@@ -232,7 +236,8 @@ function stringCandidates(value: string, issue: Problem, isProperty: boolean, wr
 }
 
 function enumMatches(text: string, issue: Problem): string[] {
-  const key = (item: string) => item.toLowerCase().replace(/[\s_-]+/g, "");
+  // A leading minus stays: "-date" and "date" are different sort orders, not different spellings.
+  const key = (item: string) => item.toLowerCase().replace(/(?!^-)[\s_-]+/g, "");
   if (issue.enum) return issue.enum.filter((item): item is string => typeof item === "string" && key(item) === key(text));
   const words = text.split(/[\s_-]+/);
   const forms = [text.toLowerCase(), text.toUpperCase(), text.charAt(0).toUpperCase() + text.slice(1).toLowerCase(), words.join("_").toLowerCase(), words.join("-").toLowerCase(), words.join("_").toUpperCase()];

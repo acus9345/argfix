@@ -65,13 +65,17 @@ function union(options: JsonSchema[], value: unknown, path: Path, root: JsonSche
 
 function walkObject(schema: Node, value: Node, path: Path, root: JsonSchema, out: Problem[]): void {
   const properties = (schema.properties ?? {}) as Record<string, JsonSchema>;
+  const patterns = Object.entries((schema.patternProperties ?? {}) as Record<string, JsonSchema>).map(([source, item]) => ({ regex: compile(source), item }));
   for (const key of (schema.required ?? []) as string[]) {
-    if (value[key] === undefined) out.push({ path: [...path, key], message: "required" });
+    if (!Object.hasOwn(value, key) || value[key] === undefined) out.push({ path: [...path, key], message: "required" });
   }
   for (const [key, item] of Object.entries(value)) {
     const known = Object.hasOwn(properties, key);
     if (known) walk(properties[key], item, [...path, key], root, out);
-    else if (schema.additionalProperties !== undefined) walk(schema.additionalProperties as JsonSchema, item, [...path, key], root, out);
+    // A pattern JavaScript can't read might allow this key, so it counts as a match but checks nothing.
+    const matching = patterns.filter(({ regex }) => !regex || regex.test(key));
+    for (const match of matching) if (match.regex) walk(match.item, item, [...path, key], root, out);
+    if (!known && matching.length === 0 && schema.additionalProperties !== undefined) walk(schema.additionalProperties as JsonSchema, item, [...path, key], root, out);
   }
 }
 
@@ -87,8 +91,25 @@ function allowed(schema: Node): { enum?: unknown[] } {
 
 function resolve(ref: string, root: JsonSchema): JsonSchema | undefined {
   if (!ref.startsWith("#")) return true;
-  const parts = ref.slice(2).split("/").filter(Boolean);
+  // A pointer in a URL fragment is percent-encoded: "#/definitions/Page%3CUser%3E".
+  const parts = decode(ref.slice(2)).split("/").filter(Boolean);
   return parts.reduce<any>((node, part) => node?.[part.replaceAll("~1", "/").replaceAll("~0", "~")], root);
+}
+
+function compile(source: string): RegExp | undefined {
+  try {
+    return new RegExp(source);
+  } catch {
+    return undefined;
+  }
+}
+
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
 function matchesType(type: unknown, value: unknown): boolean {

@@ -23,6 +23,40 @@ const toolSchema = {
 };
 
 describe("JSON Schema", () => {
+  it("does not turn a rounded integer into a string", () => {
+    const schema = { type: "object", properties: { id: { type: "string" } } };
+    const args = JSON.parse('{"id":123456789012345678}');
+    const result = coerceSync(schema, args);
+    assert.equal(result.ok, false);
+    assert.equal(result.value, args);
+    assert.equal(coerceSync({ type: "string" }, 9007199254740991).value, "9007199254740991");
+  });
+
+  it("keeps the sign when matching an enum", () => {
+    assert.equal(coerceSync({ enum: ["date", "name"] }, "-date").ok, false);
+    assert.equal(coerceSync({ enum: ["date", "-date"] }, "-Date").value, "-date");
+    assert.equal(coerceSync({ enum: ["in_progress"] }, "In-Progress").value, "in_progress");
+  });
+
+  it("checks patternProperties before additionalProperties", () => {
+    const schema = { type: "object", patternProperties: { "^x-": { type: ["number", "null"] } }, additionalProperties: false };
+    const valid = { "x-a": 1, "x-b": null };
+    assert.deepEqual(coerceSync(schema, valid), { ok: true, value: valid, changes: [], issues: [] });
+    assert.deepEqual(coerceSync(schema, { "x-a": "5" }).value, { "x-a": 5 });
+    assert.equal(coerceSync(schema, { y: 1 }).ok, false);
+    assert.equal(coerceSync({ patternProperties: { "(?i)^x": true }, additionalProperties: false }, { x: 1 }).ok, true);
+  });
+
+  it("follows a percent-encoded $ref", () => {
+    const schema = { properties: { page: { $ref: "#/definitions/Page%3CUser%3E" } }, definitions: { "Page<User>": { type: "integer" } } };
+    assert.deepEqual(coerceSync(schema, { page: "5" }).value, { page: 5 });
+  });
+
+  it("reports a missing property that exists on Object.prototype", () => {
+    const result = coerceSync({ type: "object", required: ["constructor"] }, {});
+    assert.deepEqual(result.issues, [{ path: ["constructor"], message: "required" }]);
+  });
+
   it("fixes the classic mistakes and lists them", () => {
     const result = coerceSync(toolSchema, {
       query: "cats",
@@ -225,6 +259,13 @@ describe("Standard Schema", () => {
     assert.equal(result.ok, false);
     assert.deepEqual(result.issues.map((issue) => issue.path), [["limit"]]);
     assert.deepEqual(result.value, { limit: "50" });
+  });
+
+  it("drops a fix that leaves the complaint in place", () => {
+    const schema = z.object({ mode: z.string(), filter: z.any() }).refine((v) => v.mode !== "x" || v.filter?.min != null, { path: ["filter", "min"] });
+    const result = coerceSync(schema, { mode: "x", filter: "none" });
+    assert.deepEqual(result.changes, []);
+    assert.deepEqual(result.value, { mode: "x", filter: "none" });
   });
 
   it("handles async schemas", async () => {

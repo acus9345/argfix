@@ -92,7 +92,7 @@ return runTool(value);
 | `unwrap-array` | `[7]` to `7` |
 | `drop-null` | Removes `exact: null` when `exact` is optional |
 
-Numbers are read carefully. `"0x10"`, `"Infinity"` and `"12 monkeys"` stay as they are, and so does an integer too long to keep its digits.
+Numbers are read carefully. `"0x10"`, `"Infinity"` and `"12 monkeys"` stay as they are, and so does an integer too long to keep its digits, whether it came as a string or a number.
 
 Turn rules off with `skip`:
 
@@ -122,7 +122,7 @@ const result = await coerce(schema, parseJson(rawText));
 ## Limits
 
 - **A fix can be wrong.** The schema proves that a value fits, not that it's what the model meant. `"no"` for a boolean is safe, but `1` for an enum of `"1"` and `"2"` is a guess. Log `changes`.
-- **For JSON Schema, `ok` isn't a full validation.** It checks `type`, `enum`, `const`, `required`, `properties`, `additionalProperties`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf` and local `$ref`. It ignores limits like `minimum` and `pattern`, and treats `oneOf` as `anyOf`. Run your real validator afterwards.
+- **For JSON Schema, `ok` isn't a full validation.** It checks `type`, `enum`, `const`, `required`, `properties`, `patternProperties`, `additionalProperties`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf` and local `$ref`. It ignores limits like `minimum` and `pattern`, and treats `oneOf` as `anyOf`. Run your real validator afterwards.
 - **It doesn't invent data.** A missing required value stays missing.
 - **It doesn't rename keys.** `Limit` won't become `limit`.
 - **Enum case for Standard Schema is a guess at common forms** (lower, upper, capitalized, snake and kebab), because the allowed values aren't visible. JSON Schema lists them, so matching there is more accurate.

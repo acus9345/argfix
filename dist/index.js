@@ -57,7 +57,7 @@ function* repair(check, input, options) {
                     continue;
                 const next = candidate.drop ? removeAt(value, path) : setAt(value, path, candidate.value);
                 const after = yield check(next);
-                if (!improved(current.problems, after.problems, path))
+                if (!improved(current.problems, after.problems, path, issue.path))
                     continue;
                 value = next;
                 current = after;
@@ -72,9 +72,9 @@ function* repair(check, input, options) {
         result.output = current.output;
     return result;
 }
-/** The complaint at `path` is gone, and nothing got worse outside it. */
-function improved(before, after, path) {
-    const same = (other) => other.length === path.length && other.every((part, i) => part === path[i]);
+/** The complaint is gone, there is none at `path` where the fix went, and nothing got worse outside it. */
+function improved(before, after, path, complaint) {
+    const same = (other) => [path, complaint].some((target) => other.length === target.length && other.every((part, i) => part === target[i]));
     const inside = (other) => other.length >= path.length && path.every((part, i) => part === other[i]);
     if (after.some((item) => same(item.path)))
         return false;
@@ -89,6 +89,9 @@ function reachable(root, path) {
     for (let i = 0; i < path.length; i++) {
         if (typeof node !== "object" || node === null)
             return path.slice(0, i);
+        // Without this, a missing "constructor" would find the one on Object.prototype.
+        if (!Object.hasOwn(node, path[i]))
+            return undefined;
         node = node[path[i]];
     }
     return node === undefined ? undefined : path;
@@ -119,7 +122,9 @@ function candidates(value, issue, isProperty) {
     if (typeof value === "string")
         return stringCandidates(value, issue, isProperty, wrap);
     if (typeof value === "number") {
-        return [{ rule: "number-to-string", value: String(value) }, ...(value === 0 || value === 1 ? [{ rule: "number-to-boolean", value: value === 1 }] : []), wrap];
+        // JSON.parse has already rounded an integer this long, so its text would be a different id.
+        const exact = !Number.isInteger(value) || Number.isSafeInteger(value);
+        return [...(exact ? [{ rule: "number-to-string", value: String(value) }] : []), ...(value === 0 || value === 1 ? [{ rule: "number-to-boolean", value: value === 1 }] : []), wrap];
     }
     if (typeof value === "boolean")
         return [{ rule: "boolean-to-string", value: String(value) }, wrap];
@@ -160,7 +165,8 @@ function stringCandidates(value, issue, isProperty, wrap) {
     return list;
 }
 function enumMatches(text, issue) {
-    const key = (item) => item.toLowerCase().replace(/[\s_-]+/g, "");
+    // A leading minus stays: "-date" and "date" are different sort orders, not different spellings.
+    const key = (item) => item.toLowerCase().replace(/(?!^-)[\s_-]+/g, "");
     if (issue.enum)
         return issue.enum.filter((item) => typeof item === "string" && key(item) === key(text));
     const words = text.split(/[\s_-]+/);
