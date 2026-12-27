@@ -1,6 +1,6 @@
 {
   "name": "argfix",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fix wrong values in LLM tool-call arguments before validation: \"5\" to 5, \"true\" to true, JSON strings to objects, \"HIGH\" to \"high\". Works with any Standard Schema or JSON Schema and reports every change.",
   "keywords": [
     "llm",
